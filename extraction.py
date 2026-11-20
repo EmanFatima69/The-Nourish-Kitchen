@@ -2,6 +2,7 @@
 import re
 import time
 from typing import Any, Optional
+import streamlit as st
 
 import requests
 
@@ -13,7 +14,7 @@ def clean_html_text(raw_text: Optional[str]) -> str:
     text = re.sub(r"<[^>]*>", " ", str(raw_text))
     return re.sub(r"\s+", " ", text).strip()
 
-
+@st.cache_data(ttl=3600)
 def fetch_spoonacular_recipe(dish_name: str, api_key: str, retries: int = 3) -> Optional[dict[str, Any]]:
     """Search for a recipe and fetch its detailed information and nutrition."""
     if not dish_name or not dish_name.strip():

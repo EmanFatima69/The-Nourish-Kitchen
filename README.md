@@ -20,6 +20,13 @@ The application follows an ETL (Extract, Transform, Load) pipeline and performs 
 - Data Visualization: Explore nutritional information through interactive charts.
 - Recipe Management: View and delete stored recipes.
 
+API Caching
+
+- Implemented caching using Streamlit's "st.cache_data" to reduce repeated API requests for the same recipe.
+- Cached recipe data remains valid for 1 hour (3600 seconds).
+- Cache entries are based on the function's input parameters, allowing different recipe searches and API keys to be handled separately.
+- Caching reduces redundant API calls while the ETL pipeline continues to validate and store recipe data in SQLite.
+
 🛠️ Technologies and Libraries
 
 - Python – Core programming language

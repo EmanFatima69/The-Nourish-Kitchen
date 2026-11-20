@@ -10,7 +10,7 @@ from extraction import fetch_spoonacular_recipe
 from validation import recipe_to_model
 
 
-def run_etl(dish_name: str, api_key: str = None) -> dict[str, Any]:
+def run_etl(dish_name: str, api_key: str | None = None) -> dict[str, Any]:
     load_dotenv()
 
     if not api_key:
