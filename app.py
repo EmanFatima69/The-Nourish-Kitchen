@@ -277,6 +277,32 @@ with st.sidebar:
 
     st.caption("✨  Fresh insights from your saved recipes")
 
+    st.markdown("---")
+
+    st.markdown(
+        """
+        <div style="text-align: center; padding: 10px 5px;">
+            <p style="color: #8B3A3A; font-size: 16px; font-weight: bold;">
+                Crafted with passion
+            </p>
+            <p style="color: #A67C52; font-size: 12px; font-style: italic;">
+                "Built with curiosity, powered by teamwork."
+            </p>
+            <p style="font-size: 13px; color: #6B4F4F;">
+                Team Members
+            </p>
+            <p style="font-size: 12px; color: #6B4F4F; line-height: 1.8;">
+                Dua Irfan<br>
+                Eman Fatima<br>
+                Noor e Haram<br>
+                Sakina Batool
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+
 
 def section_title(title: str, subtitle: str = "") -> None:
     st.markdown(f"<div class='section-heading'>{title}</div>", unsafe_allow_html=True)
