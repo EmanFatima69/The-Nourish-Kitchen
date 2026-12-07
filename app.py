@@ -492,14 +492,7 @@ elif page == "📊  Statistical Analysis":
         
 elif page == "🧪  ETL & EDA Demonstration":
     section_title("ETL & EDA Demonstration")
-    st.markdown("#### 1. API extraction and configuration")
-    st.write("Search endpoint: `GET /recipes/complexSearch`")
-    st.write("Parameters: `query` (dish name), `number` (result count), `apiKey` (authentication).")
-    st.write("Information endpoint: `GET /recipes/{id}/information`")
-    st.write("Parameters: `includeNutrition=true` (include nutrition data), `apiKey` (authentication).")
-    st.write("API key and request settings are loaded through the Pydantic Settings class in `settings.py`; secrets are not embedded in source code.")
-    with st.expander("HTTP status-code guide"):
-        st.write("200: request succeeded; 401: invalid API key; 402: quota/plan limit; 404: resource not found; 429: rate limit; 500: server error. Network failures and timeouts are also reported.")
+   
 
     st.divider()
     st.markdown("#### 2. Pandas transformation report")
