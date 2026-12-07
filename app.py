@@ -495,7 +495,7 @@ elif page == "🧪  ETL & EDA Demonstration":
    
 
     st.divider()
-    st.markdown("#### 2. Pandas transformation report")
+    st.markdown("#### 1. Pandas transformation report")
     stored = load_recipes()
     if not stored.empty:
         preview = stored.drop(columns=["id", "created_at"], errors="ignore")
@@ -510,7 +510,7 @@ elif page == "🧪  ETL & EDA Demonstration":
         st.info("Save at least one recipe to demonstrate transformation on your data.")
 
     st.divider()
-    st.markdown("#### 3. Pydantic validation demonstration")
+    st.markdown("#### 2. Pydantic validation demonstration")
     if st.button("Run invalid-record validation test"):
         rejected, validation_message = demonstrate_invalid_record()
         if rejected:
@@ -520,7 +520,7 @@ elif page == "🧪  ETL & EDA Demonstration":
             st.warning(validation_message)
 
     st.divider()
-    st.markdown("#### 4. CSV loading and duplicate prevention")
+    st.markdown("#### 3. CSV loading and duplicate prevention")
     csv_data = load_csv()
     if not csv_data.empty:
         st.write("CSV file: `etl_recipes.csv`")
@@ -531,7 +531,7 @@ elif page == "🧪  ETL & EDA Demonstration":
         st.info("The CSV file will be created after the next successful recipe search.")
 
     st.divider()
-    st.markdown("#### 5. Ask a new EDA question live")
+    st.markdown("#### 4. Ask a new EDA question live")
     if not stored.empty:
         question = st.selectbox("Choose an EDA question", [
             "Recipes above a calorie threshold",
