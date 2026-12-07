@@ -1,12 +1,15 @@
-"""SQLite database operations for recipe records."""
+"""SQLite database and idempotent CSV loading operations."""
+import os
 import sqlite3
 from typing import Optional
 
 import pandas as pd
 
 from validation import RecipeModel
+from pathlib import Path
 
-DATABASE_NAME = "recipes.db"
+BASE_DIR = Path(__file__).resolve().parent
+DATABASE_NAME = str(BASE_DIR / "recipes.db")
 
 
 def get_connection(database_name: str = DATABASE_NAME) -> sqlite3.Connection:
@@ -44,20 +47,15 @@ def save_recipe(recipe: RecipeModel, database_name: str = DATABASE_NAME) -> tupl
     columns = ", ".join(values.keys())
     placeholders = ", ".join(["?"] * len(values))
     update_fields = ", ".join(
-        f"{column}=excluded.{column}"
-        for column in values.keys()
-        if column != "spoonacular_id"
+        f"{column}=excluded.{column}" for column in values if column != "spoonacular_id"
     )
-    query = f"""
-    INSERT INTO recipes ({columns}) VALUES ({placeholders})
-    ON CONFLICT(spoonacular_id) DO UPDATE SET {update_fields}
-    """
+    query = f"""INSERT INTO recipes ({columns}) VALUES ({placeholders})
+    ON CONFLICT(spoonacular_id) DO UPDATE SET {update_fields}"""
     with get_connection(database_name) as connection:
         existing = None
         if recipe.spoonacular_id is not None:
             existing = connection.execute(
-                "SELECT id FROM recipes WHERE spoonacular_id = ?",
-                (recipe.spoonacular_id,),
+                "SELECT id FROM recipes WHERE spoonacular_id = ?", (recipe.spoonacular_id,)
             ).fetchone()
         cursor = connection.execute(query, tuple(values.values()))
         if existing:
@@ -65,11 +63,41 @@ def save_recipe(recipe: RecipeModel, database_name: str = DATABASE_NAME) -> tupl
         return int(cursor.lastrowid), True
 
 
+def upsert_csv(data: pd.DataFrame, csv_path: str = "etl_recipes.csv") -> dict[str, int]:
+    """Reload existing CSV, merge by Spoonacular ID, and rewrite without duplicates.
+
+    `index=False` prevents pandas from writing its row index as an extra column.
+    Rewriting the merged dataset (rather than blindly appending) makes reruns safe.
+    """
+    new_rows = data.copy()
+    if os.path.exists(csv_path) and os.path.getsize(csv_path) > 0:
+        existing = pd.read_csv(csv_path)
+        combined = pd.concat([existing, new_rows], ignore_index=True)
+    else:
+        combined = new_rows
+
+    before_deduplication = len(combined)
+    key = "spoonacular_id" if "spoonacular_id" in combined.columns and combined["spoonacular_id"].notna().any() else "title"
+    combined = combined.drop_duplicates(subset=[key], keep="last")
+    combined.to_csv(csv_path, index=False)
+    reloaded = pd.read_csv(csv_path)
+    return {
+        "rows_before_deduplication": before_deduplication,
+        "rows_saved": len(reloaded),
+        "duplicates_prevented": before_deduplication - len(reloaded),
+    }
+
+
+def load_csv(csv_path: str = "etl_recipes.csv") -> pd.DataFrame:
+    """Reload the ETL CSV file with pandas."""
+    if not os.path.exists(csv_path):
+        return pd.DataFrame()
+    return pd.read_csv(csv_path)
+
+
 def load_recipes(database_name: str = DATABASE_NAME) -> pd.DataFrame:
     with get_connection(database_name) as connection:
-        return pd.read_sql_query(
-            "SELECT * FROM recipes ORDER BY created_at DESC", connection
-        )
+        return pd.read_sql_query("SELECT * FROM recipes ORDER BY created_at DESC", connection)
 
 
 def delete_recipe(recipe_id: int, database_name: str = DATABASE_NAME) -> None:

@@ -11,15 +11,19 @@ from EDA import (
     create_correlation_heatmap,
     create_nutrition_doughnut,
     get_eda_summary,
+    answer_eda_question,
 )
-from database import delete_recipe, initialize_database, load_recipes
-from etl_pipeline import run_etl
+from database import delete_recipe, initialize_database, load_recipes, load_csv
+from etl_pipeline import run_etl, transform_recipes, sync_csv_from_database
+from settings import get_settings
+from validation import demonstrate_invalid_record
+from extraction import SpoonacularAPIError
 
 
 # Load API key from local .env or Streamlit Cloud Secrets
 load_dotenv()
 
-API_KEY = os.getenv("SPOONACULAR_API_KEY")
+API_KEY = get_settings().spoonacular_api_key or os.getenv("SPOONACULAR_API_KEY")
 
 if not API_KEY:
     try:
@@ -234,6 +238,7 @@ footer { visibility: hidden; }
 """, unsafe_allow_html=True)
 
 initialize_database()
+sync_csv_from_database()
 
 with st.sidebar:
 
@@ -268,7 +273,8 @@ with st.sidebar:
                 "🔎  Recipe Search",
                 "📚  Stored Recipes",
                 "📊  Statistical Analysis",
-                "🍩  Visual Charts"
+                "🍩  Visual Charts",
+                "🧪  ETL & EDA Demonstration"
             ],
             label_visibility="collapsed",
         )
@@ -424,6 +430,12 @@ if page == "🔎  Recipe Search":
                                 recipe.instructions or "Instructions are not available."
                             )
 
+                except SpoonacularAPIError as error:
+                    st.error(str(error))
+                    if error.status_code == 429:
+                        st.info("HTTP 429 means the API rate limit was exceeded. Wait before retrying.")
+                    elif error.status_code == 500:
+                        st.info("HTTP 500 means the API server encountered an internal error. Try again later.")
                 except Exception as error:
                     st.error(f"We couldn't process that recipe: {error}")
 
@@ -478,6 +490,75 @@ elif page == "📊  Statistical Analysis":
         c.metric("Average protein", f"{data['protein'].mean():.1f} g" if data["protein"].notna().any() else "—")
         d.metric("Average carbs", f"{data['carbs'].mean():.1f} g" if data["carbs"].notna().any() else "—")
         
+elif page == "🧪  ETL & EDA Demonstration":
+    section_title("ETL & EDA Demonstration")
+    st.markdown("#### 1. API extraction and configuration")
+    st.write("Search endpoint: `GET /recipes/complexSearch`")
+    st.write("Parameters: `query` (dish name), `number` (result count), `apiKey` (authentication).")
+    st.write("Information endpoint: `GET /recipes/{id}/information`")
+    st.write("Parameters: `includeNutrition=true` (include nutrition data), `apiKey` (authentication).")
+    st.write("API key and request settings are loaded through the Pydantic Settings class in `settings.py`; secrets are not embedded in source code.")
+    with st.expander("HTTP status-code guide"):
+        st.write("200: request succeeded; 401: invalid API key; 402: quota/plan limit; 404: resource not found; 429: rate limit; 500: server error. Network failures and timeouts are also reported.")
+
+    st.divider()
+    st.markdown("#### 2. Pandas transformation report")
+    stored = load_recipes()
+    if not stored.empty:
+        preview = stored.drop(columns=["id", "created_at"], errors="ignore")
+        cleaned_preview, report = transform_recipes(preview)
+        a, b, c = st.columns(3)
+        a.metric("Rows before", report["rows_before"])
+        b.metric("Rows after", report["rows_after"])
+        c.metric("Rows removed", report["rows_removed"])
+        st.write("Numeric fields are converted with `pd.to_numeric(errors='coerce')`; blank titles are removed; duplicates are removed by Spoonacular ID. Missing optional nutrition values remain NaN rather than being falsely changed to zero.")
+        st.dataframe(cleaned_preview, use_container_width=True)
+    else:
+        st.info("Save at least one recipe to demonstrate transformation on your data.")
+
+    st.divider()
+    st.markdown("#### 3. Pydantic validation demonstration")
+    if st.button("Run invalid-record validation test"):
+        rejected, validation_message = demonstrate_invalid_record()
+        if rejected:
+            st.success("The invalid sample was correctly rejected by RecipeModel.")
+            st.code(validation_message)
+        else:
+            st.warning(validation_message)
+
+    st.divider()
+    st.markdown("#### 4. CSV loading and duplicate prevention")
+    csv_data = load_csv()
+    if not csv_data.empty:
+        st.write("CSV file: `etl_recipes.csv`")
+        st.write("The ETL loader merges existing and new rows by Spoonacular ID, removes duplicates, and rewrites the CSV. It uses `index=False` so the DataFrame row index is not stored as an extra column.")
+        st.metric("Rows reloaded from CSV", len(csv_data))
+        st.dataframe(csv_data, use_container_width=True)
+    else:
+        st.info("The CSV file will be created after the next successful recipe search.")
+
+    st.divider()
+    st.markdown("#### 5. Ask a new EDA question live")
+    if not stored.empty:
+        question = st.selectbox("Choose an EDA question", [
+            "Recipes above a calorie threshold",
+            "Average protein content",
+            "Average calories by cuisine",
+            "Recipe count by cuisine",
+        ])
+        threshold = 500
+        if question == "Recipes above a calorie threshold":
+            threshold = st.number_input("Calorie threshold", min_value=0.0, value=500.0, step=50.0)
+        if st.button("Answer using pandas"):
+            answer, result = answer_eda_question(stored, question, threshold)
+            st.success(answer)
+            if isinstance(result, pd.DataFrame):
+                st.dataframe(result, use_container_width=True)
+            else:
+                st.write(result)
+    else:
+        st.info("Save recipes to enable live pandas EDA questions.")
+
 else:
     section_title("Food facts, made visual", "Choose a calorie range to explore your saved recipes.")
     data = load_recipes()
