@@ -504,7 +504,7 @@ elif page == "🧪  ETL & EDA Demonstration":
         a.metric("Rows before", report["rows_before"])
         b.metric("Rows after", report["rows_after"])
         c.metric("Rows removed", report["rows_removed"])
-        st.write("Numeric fields are converted with `pd.to_numeric(errors='coerce')`; blank titles are removed; duplicates are removed by Spoonacular ID. Missing optional nutrition values remain NaN rather than being falsely changed to zero.")
+        
         st.dataframe(cleaned_preview, use_container_width=True)
     else:
         st.info("Save at least one recipe to demonstrate transformation on your data.")
@@ -523,8 +523,7 @@ elif page == "🧪  ETL & EDA Demonstration":
     st.markdown("#### 3. CSV loading and duplicate prevention")
     csv_data = load_csv()
     if not csv_data.empty:
-        st.write("CSV file: `etl_recipes.csv`")
-        st.write("The ETL loader merges existing and new rows by Spoonacular ID, removes duplicates, and rewrites the CSV. It uses `index=False` so the DataFrame row index is not stored as an extra column.")
+      
         st.metric("Rows reloaded from CSV", len(csv_data))
         st.dataframe(csv_data, use_container_width=True)
     else:
