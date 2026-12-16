@@ -1,6 +1,8 @@
 """The Nourish Kitchen: Streamlit interface for the course-scope ETL + EDA project."""
 import os
+from html import escape
 
+import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -13,11 +15,11 @@ from EDA import (
     get_eda_summary,
     answer_eda_question,
 )
-from database import delete_recipe, initialize_database, load_recipes, load_csv
-from etl_pipeline import run_etl, transform_recipes, sync_csv_from_database
+from database import REJECTED_FILE, delete_recipe, initialize_database, load_recipes, load_csv
+from etl_pipeline import run_etl, build_cleaning_report, sync_csv_from_database
 from settings import get_settings
 from validation import demonstrate_invalid_record
-from extraction import SpoonacularAPIError
+from extraction import SpoonacularAPIError, is_valid_dish_name
 
 
 # Load API key from local .env or Streamlit Cloud Secrets
@@ -67,47 +69,7 @@ st.markdown(r"""
     gap: 10px;
 }
 
-/* Normal navigation item */
-[data-testid="stSidebar"] [role="radio"] {
-    background: rgba(255, 248, 238, 0.08);
-    border: 1px solid rgba(255, 248, 238, 0.18);
-    border-radius: 13px;
-    padding: 13px 12px;
-
-    transform: scale(1);
-    transform-origin: center;
-
-    transition:
-        background-color 0.35s ease,
-        color 0.35s ease,
-        transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
-        box-shadow 0.35s ease,
-        border-color 0.35s ease;
-
-    cursor: pointer;
-}
-
-/* Smooth hover effect */
-[data-testid="stSidebar"] [role="radio"]:hover {
-    background-color: #A45D6A !important;
-    border-color: #E8CBAA;
-    transform: translateX(5px) scale(1.045);
-    box-shadow: 0 6px 16px rgba(30, 8, 15, 0.25);
-}
-
-/* Selected navigation item */
-[data-testid="stSidebar"] [role="radio"]:has(input:checked) {
-    background-color: #F0DDC5 !important;
-    border-color: #D8B995;
-    transform: translateX(4px) scale(1.02);
-    box-shadow: 0 4px 12px rgba(30, 8, 15, 0.15);
-}
-
-[data-testid="stSidebar"] [role="radio"]:has(input:checked) * {
-    color: #572033 !important;
-}
 /* Navigation menu - smooth hover animation */
-
 [data-testid="stSidebar"] [role="radio"] {
     background: rgba(255,248,238,0.08);
     border: 1px solid rgba(255,248,238,0.16);
@@ -131,18 +93,15 @@ st.markdown(r"""
 [data-testid="stSidebar"] [role="radio"]:hover {
     background-color: #A45D6A !important;
     border-color: #D8B995;
-
     transform: translateX(6px) scale(1.06);
-
     box-shadow: 0 6px 16px rgba(30,8,15,0.25);
 }
 
 /* Selected menu item */
 [data-testid="stSidebar"] [role="radio"]:has(input:checked) {
-    background-color: #F0DDC5;
+    background: #F0DDC5;
     color: #572033 !important;
-
-    transform: translateX(4px) scale(1.02);
+    transform: translateX(4px);
     border-color: #D8B995;
 }
 
@@ -150,10 +109,6 @@ st.markdown(r"""
 [data-testid="stSidebar"] [role="radio"]:has(input:checked) * {
     color: #572033 !important;
 }
-[data-testid="stSidebar"] [role="radio"]:has(input:checked) {
-    background: #F0DDC5; color: #572033 !important; transform: translateX(4px);
-}
-[data-testid="stSidebar"] [role="radio"]:has(input:checked) * { color: #572033 !important; }
 .hero {
     position: relative; overflow: hidden; text-align: center; padding: 2rem 1.2rem 1.7rem;
     margin: .2rem 0 1.6rem; border-radius: 24px;
@@ -191,6 +146,8 @@ div[data-testid="stMetric"] { background: var(--cream); border: 1px solid #E4D2B
 hr { border-color: #D9C3A9; }
 footer { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.card-title { font-weight: 700; line-height: 1.4; height: 2.8em; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* Custom maroon table styling */
 .nourish-table {
     width: 100%;
@@ -309,11 +266,11 @@ with st.sidebar:
     )
 
 
-
 def section_title(title: str, subtitle: str = "") -> None:
     st.markdown(f"<div class='section-heading'>{title}</div>", unsafe_allow_html=True)
     if subtitle:
         st.caption(subtitle)
+
 
 def style_table(dataframe, hide_index=False):
     return dataframe.to_html(
@@ -322,6 +279,32 @@ def style_table(dataframe, hide_index=False):
         border=0,
         escape=True
     )
+
+
+def show_recipe_card(data: pd.DataFrame, column: str, heading: str, unit: str,
+                     lowest: bool = False) -> None:
+    """Show the saved recipe with the highest (or lowest) value in one column."""
+    if not data[column].notna().any():
+        st.info(f"No {column} data is available yet.")
+        return
+    top = data.loc[data[column].idxmin() if lowest else data[column].idxmax()]
+    with st.container(border=True):
+        st.markdown(f"**{heading}**")
+        if pd.notna(top["image_url"]) and top["image_url"]:
+            st.image(top["image_url"], width="stretch")
+        else:
+            st.caption("No image available.")
+        # Every title gets the same two-line space, so all cards stay equal.
+        title = escape(str(top["title"]))
+        st.markdown(f"<div class='card-title' title='{title}'>{title}</div>", unsafe_allow_html=True)
+        st.metric(column.title(), f"{top[column]:.1f} {unit}")
+
+
+def show_api_status(result: dict) -> None:
+    """Show one HTTP status code: that of the last API call made."""
+    status = result["details_status"] or result["search_status"]
+    cached = " (from cache)" if result["from_cache"] else ""
+    st.info(f"Status code: {status}{cached}")
 
 
 if page == "🔎  Recipe Search":
@@ -335,12 +318,12 @@ if page == "🔎  Recipe Search":
         user_api_key = st.text_input(
             "🔑 Enter Your Own Spoonacular API Key (Optional):",
             type="password",
-            help="Sign up for a Spoonacular account to get your API key:" \
+            help="Sign up for a Spoonacular account to get your API key:"
             "https://spoonacular.com/food-api/console/#Dashboard"
         )
 
         st.markdown(
-            "Don't have an API Key? [Get one from " \
+            "Don't have an API Key? [Get one from "
             "Spoonacular](https://spoonacular.com/food-api/console#Dashboard)"
         )
 
@@ -360,6 +343,12 @@ if page == "🔎  Recipe Search":
         if not dish_name.strip():
             st.error("Please enter a recipe name to get started.")
 
+        elif not is_valid_dish_name(dish_name):
+            st.error(
+                "Invalid recipe name. Use letters, numbers, spaces, - or ' "
+                "(at least 3 letters)."
+            )
+
         elif not active_api_key:
             st.error("Your API key is missing. Please enter your own API key.")
 
@@ -367,16 +356,28 @@ if page == "🔎  Recipe Search":
             with st.spinner("Finding your recipe..."):
                 try:
                     result = run_etl(dish_name, active_api_key)
+                    show_api_status(result)
 
                     if result["status"] == "not_found":
                         st.info(
-                            "We couldn't find a matching recipe. Try another dish name."
+                            f"Recipe not found for '{dish_name}'. Check the spelling or try another name."
                         )
+
+                    elif result["status"] == "rejected":
+                        st.error(f"Record rejected and not saved. Reason: {result['reason']}")
+                        st.caption("It has been written to rejected.csv.")
+                        st.json(result["record"])
 
                     else:
                         recipe = result["recipe"]
 
-                        st.success("Your recipe is ready and saved!")
+                        if result["status"] == "duplicate":
+                            st.warning(
+                                f"'{recipe.title}' already exists (ID #{result['database_id']}). "
+                                "It was not saved again."
+                            )
+                        else:
+                            st.success("Your recipe is ready and saved!")
                         st.metric(
                             "ETL Execution Time",
                             f"{result['elapsed_seconds']} seconds"
@@ -451,7 +452,7 @@ elif page == "📚  Stored Recipes":
         c3.metric("Average prep time", f"{data['ready_in_minutes'].mean():.1f} min" if data["ready_in_minutes"].notna().any() else "—")
         search_text = st.text_input("Search by recipe name", placeholder="Start typing a recipe name...")
         filtered = data[data["title"].str.contains(search_text, case=False, na=False)] if search_text else data
-      
+
         recipe_table = filtered[
             [
                 "id", "title", "ready_in_minutes", "servings",
@@ -469,6 +470,7 @@ elif page == "📚  Stored Recipes":
         selected = st.selectbox("Choose a recipe to remove", list(options.keys()))
         if st.button("Remove selected recipe"):
             delete_recipe(options[selected])
+            sync_csv_from_database()
             st.success("Recipe removed from your collection.")
             st.rerun()
 
@@ -478,6 +480,16 @@ elif page == "📊  Statistical Analysis":
     if data.empty:
         st.info("Save a few recipes to unlock your nutrition insights.")
     else:
+        cards = [
+            ("calories", "🔥 Highest Calories", "kcal", False),
+            ("calories", "🥗 Lowest Calories", "kcal", True),
+            ("protein", "💪 Highest Protein", "g", False),
+            ("protein", "🍃 Lowest Protein", "g", True),
+        ]
+        for column_box, (column, heading, unit, lowest) in zip(st.columns(4), cards):
+            with column_box:
+                show_recipe_card(data, column, heading, unit, lowest)
+
         summary = get_eda_summary(data)
         st.markdown(
             style_table(summary),
@@ -489,25 +501,28 @@ elif page == "📊  Statistical Analysis":
         b.metric("Average calories", f"{data['calories'].mean():.1f}" if data["calories"].notna().any() else "—")
         c.metric("Average protein", f"{data['protein'].mean():.1f} g" if data["protein"].notna().any() else "—")
         d.metric("Average carbs", f"{data['carbs'].mean():.1f} g" if data["carbs"].notna().any() else "—")
-        
+
 elif page == "🧪  ETL & EDA Demonstration":
     section_title("ETL & EDA Demonstration")
-   
 
     st.divider()
     st.markdown("#### 1. Pandas transformation report")
     stored = load_recipes()
-    if not stored.empty:
-        preview = stored.drop(columns=["id", "created_at"], errors="ignore")
-        cleaned_preview, report = transform_recipes(preview)
-        a, b, c = st.columns(3)
-        a.metric("Rows before", report["rows_before"])
-        b.metric("Rows after", report["rows_after"])
-        c.metric("Rows removed", report["rows_removed"])
-        
-        st.dataframe(cleaned_preview, use_container_width=True)
+    report = build_cleaning_report()
+    if report:
+        a, b, c, d = st.columns(4)
+        a.metric("Raw rows", report["rows_before"])
+        b.metric("Rejected", report["rejected"])
+        c.metric("Duplicates removed", report["duplicates_removed"])
+        d.metric("Clean rows", report["rows_after"])
+        st.caption("Missing values and data types, before and after cleaning:")
+        st.dataframe(report["columns"], hide_index=True, width="stretch")
+        with st.expander("Raw data (before)"):
+            st.dataframe(report["raw"], width="stretch")
+        with st.expander("Clean data (after)"):
+            st.dataframe(report["cleaned"], width="stretch")
     else:
-        st.info("Save at least one recipe to demonstrate transformation on your data.")
+        st.info("Search for a recipe to start the raw data log.")
 
     st.divider()
     st.markdown("#### 2. Pydantic validation demonstration")
@@ -519,15 +534,23 @@ elif page == "🧪  ETL & EDA Demonstration":
         else:
             st.warning(validation_message)
 
+    rejected_rows = load_csv(REJECTED_FILE)
+    if rejected_rows.empty:
+        st.caption("No API record has been rejected so far.")
+    else:
+        st.caption("Rejected records from the pipeline (rejected.csv):")
+        st.dataframe(rejected_rows, hide_index=True, width="stretch")
+
     st.divider()
     st.markdown("#### 3. CSV loading and duplicate prevention")
     csv_data = load_csv()
     if not csv_data.empty:
-      
-        st.metric("Rows reloaded from CSV", len(csv_data))
-        st.dataframe(csv_data, use_container_width=True)
+        a, b = st.columns(2)
+        a.metric("Rows in database", len(stored))
+        b.metric("Rows reloaded from CSV", len(csv_data))
+        st.dataframe(csv_data, width="stretch")
     else:
-        st.info("The CSV file will be created after the next successful recipe search.")
+        st.info("The CSV file will be filled after the next successful recipe search.")
 
     st.divider()
     st.markdown("#### 4. Ask a new EDA question live")
@@ -545,7 +568,7 @@ elif page == "🧪  ETL & EDA Demonstration":
             answer, result = answer_eda_question(stored, question, threshold)
             st.success(answer)
             if isinstance(result, pd.DataFrame):
-                st.dataframe(result, use_container_width=True)
+                st.dataframe(result, width="stretch")
             else:
                 st.write(result)
     else:
@@ -558,7 +581,7 @@ else:
         st.info("Your charts will appear here once you save some recipes.")
     else:
         min_cal = int(data["calories"].min()) if data["calories"].notna().any() else 0
-        max_cal = int(data["calories"].max()) if data["calories"].notna().any() else 0
+        max_cal = int(data["calories"].max()) + 1 if data["calories"].notna().any() else 0
         if max_cal > min_cal:
             selected_range = st.slider("Calorie range", min_cal, max_cal, (min_cal, max_cal))
             data = data[data["calories"].between(*selected_range)]
@@ -578,7 +601,6 @@ else:
                         st.markdown(f"#### {title}")
                         if figure is not None:
                             st.pyplot(figure, width="stretch")
-                            import matplotlib.pyplot as plt
                             plt.close(figure)
                         else:
                             st.caption("More recipe data is needed for this chart.")

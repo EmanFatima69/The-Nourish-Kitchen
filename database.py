@@ -1,15 +1,18 @@
-"""SQLite database and idempotent CSV loading operations."""
+"""SQLite database and CSV loading operations."""
+import json
 import os
 import sqlite3
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
 
 import pandas as pd
 
 from validation import RecipeModel
-from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DATABASE_NAME = str(BASE_DIR / "recipes.db")
+CSV_FILE = str(BASE_DIR / "etl_recipes.csv")
+REJECTED_FILE = str(BASE_DIR / "rejected.csv")
 
 
 def get_connection(database_name: str = DATABASE_NAME) -> sqlite3.Connection:
@@ -19,7 +22,7 @@ def get_connection(database_name: str = DATABASE_NAME) -> sqlite3.Connection:
 
 
 def initialize_database(database_name: str = DATABASE_NAME) -> None:
-    query = """
+    recipes_query = """
     CREATE TABLE IF NOT EXISTS recipes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         spoonacular_id INTEGER UNIQUE,
@@ -37,62 +40,101 @@ def initialize_database(database_name: str = DATABASE_NAME) -> None:
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
     """
+    # Every record received from the API is kept here before cleaning.
+    raw_query = """
+    CREATE TABLE IF NOT EXISTS raw_searches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        record TEXT NOT NULL,
+        searched_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+    """
     with get_connection(database_name) as connection:
-        connection.execute(query)
+        connection.execute(recipes_query)
+        connection.execute(raw_query)
+        # Fill the empty cuisine of recipes that were saved earlier.
+        connection.execute(
+            "UPDATE recipes SET cuisines = 'Not specified' "
+            "WHERE cuisines IS NULL OR TRIM(cuisines) = '' OR lower(cuisines) = 'not specified'"
+        )
+
+
+def log_raw_record(record: dict[str, Any], database_name: str = DATABASE_NAME) -> None:
+    with get_connection(database_name) as connection:
+        connection.execute(
+            "INSERT INTO raw_searches (record) VALUES (?)",
+            (json.dumps(record, default=str),),
+        )
+
+
+def load_raw_records(database_name: str = DATABASE_NAME) -> pd.DataFrame:
+    with get_connection(database_name) as connection:
+        rows = connection.execute("SELECT record FROM raw_searches ORDER BY id").fetchall()
+    return pd.DataFrame([json.loads(row["record"]) for row in rows])
+
+
+def find_recipe(spoonacular_id: Optional[int], title: str,
+                database_name: str = DATABASE_NAME) -> Optional[int]:
+    """Return the database ID if this recipe is already saved."""
+    with get_connection(database_name) as connection:
+        if spoonacular_id is not None:
+            row = connection.execute(
+                "SELECT id FROM recipes WHERE spoonacular_id = ?", (spoonacular_id,)
+            ).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT id FROM recipes WHERE lower(title) = lower(?)", (title,)
+            ).fetchone()
+    return int(row["id"]) if row else None
 
 
 def save_recipe(recipe: RecipeModel, database_name: str = DATABASE_NAME) -> tuple[int, bool]:
-    """Insert a new recipe; update it if the Spoonacular ID already exists."""
+    """Insert a new recipe. A duplicate is not saved and not updated.
+
+    Returns (database ID, True if a new row was inserted).
+    """
+    existing_id = find_recipe(recipe.spoonacular_id, recipe.title, database_name)
+    if existing_id is not None:
+        return existing_id, False
+
     values = recipe.model_dump()
     columns = ", ".join(values.keys())
     placeholders = ", ".join(["?"] * len(values))
-    update_fields = ", ".join(
-        f"{column}=excluded.{column}" for column in values if column != "spoonacular_id"
-    )
-    query = f"""INSERT INTO recipes ({columns}) VALUES ({placeholders})
-    ON CONFLICT(spoonacular_id) DO UPDATE SET {update_fields}"""
+    query = f"INSERT INTO recipes ({columns}) VALUES ({placeholders})"
     with get_connection(database_name) as connection:
-        existing = None
-        if recipe.spoonacular_id is not None:
-            existing = connection.execute(
-                "SELECT id FROM recipes WHERE spoonacular_id = ?", (recipe.spoonacular_id,)
-            ).fetchone()
         cursor = connection.execute(query, tuple(values.values()))
-        if existing:
-            return int(existing["id"]), False
         return int(cursor.lastrowid), True
 
 
-def upsert_csv(data: pd.DataFrame, csv_path: str = "etl_recipes.csv") -> dict[str, int]:
-    """Reload existing CSV, merge by Spoonacular ID, and rewrite without duplicates.
+def write_csv(data: pd.DataFrame, csv_path: str = CSV_FILE) -> int:
+    """Rewrite the CSV so it matches the database exactly. Return the reloaded row count.
 
     `index=False` prevents pandas from writing its row index as an extra column.
-    Rewriting the merged dataset (rather than blindly appending) makes reruns safe.
+    The file is overwritten (never appended), so reruns add no duplicates and
+    deleted recipes also disappear from the CSV.
     """
-    new_rows = data.copy()
-    if os.path.exists(csv_path) and os.path.getsize(csv_path) > 0:
-        existing = pd.read_csv(csv_path)
-        combined = pd.concat([existing, new_rows], ignore_index=True)
-    else:
-        combined = new_rows
-
-    before_deduplication = len(combined)
-    key = "spoonacular_id" if "spoonacular_id" in combined.columns and combined["spoonacular_id"].notna().any() else "title"
-    combined = combined.drop_duplicates(subset=[key], keep="last")
-    combined.to_csv(csv_path, index=False)
-    reloaded = pd.read_csv(csv_path)
-    return {
-        "rows_before_deduplication": before_deduplication,
-        "rows_saved": len(reloaded),
-        "duplicates_prevented": before_deduplication - len(reloaded),
-    }
+    data.to_csv(csv_path, index=False)
+    return len(pd.read_csv(csv_path))
 
 
-def load_csv(csv_path: str = "etl_recipes.csv") -> pd.DataFrame:
+def load_csv(csv_path: str = CSV_FILE) -> pd.DataFrame:
     """Reload the ETL CSV file with pandas."""
-    if not os.path.exists(csv_path):
+    if not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0:
         return pd.DataFrame()
     return pd.read_csv(csv_path)
+
+
+def save_rejected(record: dict[str, Any], reason: str, csv_path: str = REJECTED_FILE) -> None:
+    """Keep a rejected record with the reason, without repeating the same one."""
+    new_row = pd.DataFrame([{
+        "spoonacular_id": record.get("spoonacular_id"),
+        "title": record.get("title"),
+        "reason": reason,
+        "record": json.dumps(record, default=str),
+    }])
+    existing = load_csv(csv_path)
+    combined = new_row if existing.empty else pd.concat([existing, new_row], ignore_index=True)
+    combined = combined[~combined["record"].duplicated(keep="last")]
+    combined.to_csv(csv_path, index=False)
 
 
 def load_recipes(database_name: str = DATABASE_NAME) -> pd.DataFrame:

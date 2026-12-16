@@ -54,7 +54,7 @@ def recipe_to_record(data: dict[str, Any]) -> dict[str, Any]:
         "protein": nutrient_values.get("Protein"),
         "fat": nutrient_values.get("Fat"),
         "carbs": nutrient_values.get("Carbohydrates"),
-        "cuisines": ", ".join(data.get("cuisines") or []),
+        "cuisines": ", ".join(data.get("cuisines") or []) or "not specified",
         "ingredients": "\n".join(name for name in ingredient_names if name),
         "instructions": clean_html_text(data.get("instructions")),
         "image_url": data.get("image") or "",

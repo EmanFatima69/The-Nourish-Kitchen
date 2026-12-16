@@ -1,19 +1,26 @@
 """Run Extract, Pandas Transform, Pydantic Validate, and Load stages."""
 import os
 import time
-from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
+from pydantic import ValidationError
 
-from database import initialize_database, save_recipe, upsert_csv, load_recipes
+from database import (
+    CSV_FILE,
+    initialize_database,
+    load_raw_records,
+    load_recipes,
+    log_raw_record,
+    save_recipe,
+    save_rejected,
+    write_csv,
+)
 from extraction import fetch_spoonacular_recipe
 from settings import get_settings
 from validation import RecipeModel, recipe_to_record
 
-BASE_DIR = Path(__file__).resolve().parent
-CSV_FILE = str(BASE_DIR / "etl_recipes.csv")
 NUMERIC_COLUMNS = ["spoonacular_id", "ready_in_minutes", "servings", "calories", "protein", "fat", "carbs"]
 
 
@@ -49,6 +56,11 @@ def transform_recipes(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]
         if column in cleaned.columns:
             cleaned[column] = cleaned[column].fillna("").astype(str)
 
+    if "cuisines" in cleaned.columns:
+        cleaned["cuisines"] = cleaned["cuisines"].replace(
+            {"": "Not specified", "not specified": "Not specified"}
+        )
+
     report = {
         "rows_before": before_count,
         "rows_after": len(cleaned),
@@ -59,22 +71,82 @@ def transform_recipes(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]
     }
     return cleaned.reset_index(drop=True), report
 
-def sync_csv_from_database():
-    """Synchronize all saved SQLite recipes into the ETL CSV."""
-    all_recipes = load_recipes()
 
-    cleaned_recipes, transform_report = transform_recipes(all_recipes)
+def _is_blank(value: Any) -> bool:
+    return value is None or value == "" or (isinstance(value, float) and pd.isna(value))
 
-    if cleaned_recipes.empty:
-        return {
-            "rows_before_deduplication": 0,
-            "rows_saved": 0,
-            "duplicates_prevented": 0
-        }, transform_report
 
-    csv_report = upsert_csv(cleaned_recipes, CSV_FILE)
+def check_record(record: dict[str, Any]) -> tuple[Optional[RecipeModel], str]:
+    """Transform one record with pandas, then validate it with Pydantic.
 
-    return csv_report, transform_report
+    Returns (model, "") for a good record, or (None, reason) for a bad one.
+    """
+    # pandas would silently turn text such as "abc" into NaN, so report it first.
+    problems = [
+        f"{column}: '{record.get(column)}' is not a number"
+        for column in NUMERIC_COLUMNS
+        if not _is_blank(record.get(column))
+        and pd.isna(pd.to_numeric(record.get(column), errors="coerce"))
+    ]
+    if _is_blank(record.get("title")) or not str(record.get("title")).strip():
+        problems.append("title: must not be empty")
+
+    try:
+        if not problems:
+            transformed, _ = transform_recipes(pd.DataFrame([record]))
+            row = transformed.iloc[0].to_dict()
+        else:
+            # Still check the other fields, so every broken constraint is listed.
+            row = {**record, "title": record.get("title") or "missing"}
+            for column in NUMERIC_COLUMNS:
+                if pd.isna(pd.to_numeric(row.get(column), errors="coerce")):
+                    row[column] = None
+        clean_row = {key: None if _is_blank(value) and key in NUMERIC_COLUMNS else value
+                     for key, value in row.items()}
+        model = RecipeModel.model_validate(clean_row)
+    except ValidationError as error:
+        problems += [f"{item['loc'][0]}: {item['msg']}" for item in error.errors()]
+        return None, "; ".join(problems)
+
+    if problems:
+        return None, "; ".join(problems)
+    return model, ""
+
+
+def build_cleaning_report() -> Optional[dict[str, Any]]:
+    """Clean the whole raw search log and report what changed."""
+    raw = load_raw_records()
+    if raw.empty:
+        return None
+
+    checks = [check_record(record) for record in raw.to_dict("records")]
+    valid_mask = [model is not None for model, _ in checks]
+    cleaned, transform_report = transform_recipes(raw[valid_mask])
+
+    missing = pd.DataFrame({
+        "column": raw.columns,
+        "missing_before": [int((raw[c].isna() | raw[c].eq("")).sum()) for c in raw.columns],
+        "missing_after": [
+            int((cleaned[c].isna() | cleaned[c].eq("")).fillna(True).sum()) for c in raw.columns
+        ],
+        "type_before": [str(raw[c].dtype) for c in raw.columns],
+        "type_after": [str(cleaned[c].dtype) for c in raw.columns],
+    })
+    return {
+        "rows_before": len(raw),
+        "rejected": valid_mask.count(False),
+        "duplicates_removed": transform_report["duplicates_removed"],
+        "rows_after": len(cleaned),
+        "columns": missing,
+        "raw": raw,
+        "cleaned": cleaned,
+    }
+
+
+def sync_csv_from_database() -> dict[str, int]:
+    """Make the ETL CSV match the recipes saved in SQLite."""
+    cleaned_recipes, _ = transform_recipes(load_recipes())
+    return {"rows_saved": write_csv(cleaned_recipes, CSV_FILE)}
 
 
 def run_etl(dish_name: str, api_key: str | None = None) -> dict[str, Any]:
@@ -87,29 +159,39 @@ def run_etl(dish_name: str, api_key: str | None = None) -> dict[str, Any]:
 
     start_time = time.time()
     initialize_database()
-    raw_data = fetch_spoonacular_recipe(dish_name, active_api_key)
+    response = fetch_spoonacular_recipe(dish_name, active_api_key)
+    result = {
+        "search_status": response["search_status"],
+        "details_status": response["details_status"],
+        "from_cache": response["from_cache"],
+    }
+    raw_data = response["data"]
     if raw_data is None:
-        return {"status": "not_found", "message": "No matching recipe was found."}
+        return {**result, "status": "not_found"}
 
-    # Flatten the nested API response, then perform the pandas transformation
-    # before Pydantic validation so the stages are genuinely ordered ETL.
-    candidate_frame = pd.DataFrame([recipe_to_record(raw_data)])
-    transformed, transform_report = transform_recipes(candidate_frame)
-    if transformed.empty:
-        raise ValueError("The recipe was removed during transformation because its title was missing.")
+    try:
+        record = recipe_to_record(raw_data)
+    except (AttributeError, TypeError, KeyError) as error:
+        record = {"spoonacular_id": raw_data.get("id"), "title": raw_data.get("title")}
+        reason = f"Unexpected API data structure: {error}"
+        log_raw_record(record)
+        save_rejected(record, reason)
+        return {**result, "status": "rejected", "record": record, "reason": reason}
 
-    recipe = RecipeModel.model_validate(transformed.iloc[0].where(pd.notna(transformed.iloc[0]), None).to_dict())
+    log_raw_record(record)
+    recipe, reason = check_record(record)
+    if recipe is None:
+        save_rejected(record, reason)
+        return {**result, "status": "rejected", "record": record, "reason": reason}
+
     database_id, inserted = save_recipe(recipe)
-    csv_report, csv_transform_report = sync_csv_from_database()
-    elapsed_time = round(time.time() - start_time, 2)
+    csv_report = sync_csv_from_database()
 
     return {
-        "status": "success",
+        **result,
+        "status": "success" if inserted else "duplicate",
         "recipe": recipe,
         "database_id": database_id,
-        "inserted": inserted,
-        "elapsed_seconds": elapsed_time,
-        "transform_report": transform_report,
+        "elapsed_seconds": round(time.time() - start_time, 2),
         "csv_report": csv_report,
-        "csv_file": CSV_FILE,
     }

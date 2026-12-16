@@ -20,6 +20,8 @@ The application retrieves recipe information from the Spoonacular API and proces
 - Exploratory Data Analysis: Generate statistical summaries and explore nutritional relationships.
 - Visual Analytics: Display calorie distributions, nutrition comparisons, and correlation heatmaps.
 - Interactive Interface: Navigate between recipe search, stored recipes, statistical analysis, and visual charts using Streamlit.
+- Input Checking and Duplicates: Invalid recipe names are refused, and existing recipes are not saved again.
+- Rejected Records: Invalid records are saved in rejected.csv 
 
 ---
 
