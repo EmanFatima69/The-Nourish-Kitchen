@@ -106,7 +106,7 @@ Pandas is used to calculate statistics and prepare data for visualization.
 
 📁 Project Structure
 
-The-Nourish-Kitchen/
+```The-Nourish-Kitchen/
 │
 ├── app.py
 ├── extraction.py
@@ -123,6 +123,7 @@ The-Nourish-Kitchen/
 ├── README.md
 ├── .gitignore
 └── .env.example
+```
 
 
 Main modules:
