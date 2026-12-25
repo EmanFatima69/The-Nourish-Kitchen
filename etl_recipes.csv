@@ -1,4 +1,10 @@
 id,spoonacular_id,title,ready_in_minutes,servings,calories,protein,fat,carbs,cuisines,ingredients,instructions,image_url,created_at
+35,634476,Bbq Chicken,45,4,478.31,37.1,29.24,15.21,Not specified,"3 tablespoons brown sugar
+1/4 cup catsup
+2 1/2 pounds chicken pieces
+1 teaspoon dry mustard
+2 tablespoons soy sauce
+2 tablespoons Worcestershire sauce",Combine first 5 ingredients. Baste chicken pieces with 1/2 of this mixture. Broil chicken 20 minutes. Turn and baste with remaining sauce. Broil 20 minutes.,https://img.spoonacular.com/recipes/634476-556x370.jpg,2026-12-25 04:50:09
 34,638420,Chicken Wings,45,30,91.06,5.2,4.86,6.99,American,"2 tablespoons brown sugar
 3 1/3 pounds organic chicken drummettes
 1 teaspoon garlic powder
