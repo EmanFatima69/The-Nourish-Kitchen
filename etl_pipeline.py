@@ -44,13 +44,39 @@ def transform_recipes(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]
         cleaned["title"] = cleaned["title"].astype("string").str.strip()
         cleaned = cleaned[cleaned["title"].notna() & cleaned["title"].ne("")]
 
-    duplicate_subset = ["spoonacular_id"] if "spoonacular_id" in cleaned.columns and cleaned["spoonacular_id"].notna().any() else ["title"]
-    duplicate_subset = [column for column in duplicate_subset if column in cleaned.columns]
+        # Remove duplicates using Spoonacular IDs where available.
     duplicates_removed = 0
-    if duplicate_subset:
-        duplicate_mask = cleaned.duplicated(subset=duplicate_subset, keep="last")
-        duplicates_removed = int(duplicate_mask.sum())
-        cleaned = cleaned.loc[~duplicate_mask].copy()
+    
+    if "spoonacular_id" in cleaned.columns:
+        has_id = cleaned["spoonacular_id"].notna()
+    
+        # Keep the last occurrence of each valid Spoonacular ID.
+        with_id = cleaned[has_id].drop_duplicates(
+            subset=["spoonacular_id"], keep="last"
+        )
+    
+        # For recipes without an ID, use the title to identify duplicates.
+        without_id = cleaned[~has_id].drop_duplicates(
+            subset=["title"], keep="last"
+        )
+    
+        duplicates_removed = (
+            len(cleaned) - len(with_id) - len(without_id)
+        )
+    
+        # Combine both groups and reset the index.
+        cleaned = pd.concat(
+            [with_id, without_id], ignore_index=True
+        )
+    else:
+        # If the ID column is unavailable, use recipe titles.
+        duplicates_removed = cleaned.duplicated(
+            subset=["title"], keep="last"
+        ).sum()
+    
+        cleaned = cleaned.drop_duplicates(
+            subset=["title"], keep="last"
+        )
 
     for column in ["cuisines", "ingredients", "instructions", "image_url"]:
         if column in cleaned.columns:
