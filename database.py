@@ -14,13 +14,15 @@ DATABASE_NAME = str(BASE_DIR / "recipes.db")
 CSV_FILE = str(BASE_DIR / "etl_recipes.csv")
 REJECTED_FILE = str(BASE_DIR / "rejected.csv")
 
-
+# Establish a connection to the SQLite database.
+# This connection is used to execute database operations
 def get_connection(database_name: str = DATABASE_NAME) -> sqlite3.Connection:
     connection = sqlite3.connect(database_name)
     connection.row_factory = sqlite3.Row
     return connection
 
-
+# Create the required database table if it does not already exist.
+# This ensures the database structure is available before storing recipes.
 def initialize_database(database_name: str = DATABASE_NAME) -> None:
     recipes_query = """
     CREATE TABLE IF NOT EXISTS recipes (
@@ -57,7 +59,8 @@ def initialize_database(database_name: str = DATABASE_NAME) -> None:
             "WHERE cuisines IS NULL OR TRIM(cuisines) = '' OR lower(cuisines) = 'not specified'"
         )
 
-
+# Insert recipe information into the database.
+# Parameterized queries help safely pass recipe values to SQLite
 def log_raw_record(record: dict[str, Any], database_name: str = DATABASE_NAME) -> None:
     with get_connection(database_name) as connection:
         connection.execute(
@@ -76,7 +79,8 @@ def find_recipe(spoonacular_id: Optional[int], title: str,
                 database_name: str = DATABASE_NAME) -> Optional[int]:
     """Return the database ID if this recipe is already saved."""
     with get_connection(database_name) as connection:
-        if spoonacular_id is not None:
+        if spoonacular_id is not None:                 # Retrieve stored recipe records from the database
+                                                       # for displaying or further processing.
             row = connection.execute(
                 "SELECT id FROM recipes WHERE spoonacular_id = ?", (spoonacular_id,)
             ).fetchone()
