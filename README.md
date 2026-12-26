@@ -77,7 +77,7 @@ The "RecipeModel" defines field types and constraints, such as:
 
 Invalid records are rejected with validation errors rather than being accepted as valid recipe data.
 
-### Duplicate Handling The ETL pipeline removes duplicate recipes during the data-cleaning stage.Recipes with Spoonacular IDs: Duplicate records are identified using "spoonacular_id". The last occurrence is retained.Recipes without Spoonacular IDs: Duplicate records are identified using the recipe title. The last occurrence is retained.Missing ID column: If the ID column is unavailable, duplicate detection uses recipe titles. This approach helps prevent duplicate records while preserving recipes that have different valid Spoonacular IDs.
+Duplicate Handling The ETL pipeline removes duplicate recipes during the data-cleaning stage.Recipes with Spoonacular IDs: Duplicate records are identified using "spoonacular_id". The last occurrence is retained.Recipes without Spoonacular IDs: Duplicate records are identified using the recipe title. The last occurrence is retained.Missing ID column: If the ID column is unavailable, duplicate detection uses recipe titles. This approach helps prevent duplicate records while preserving recipes that have different valid Spoonacular IDs.
 
 4. Load
 
