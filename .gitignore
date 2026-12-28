@@ -3,5 +3,3 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-recipes.db
-etl_recipes.csv
